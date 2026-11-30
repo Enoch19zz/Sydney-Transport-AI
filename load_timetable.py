@@ -1,14 +1,22 @@
+import argparse
 import csv
 import sqlite3
 from contextlib import closing
 from io import TextIOWrapper
-from zipfile import ZipFile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 
 
-def main():
+TIMETABLE_PATH = Path("/tmp/sydneytrains-gtfs.zip")
+DATABASE_PATH = Path("transport.sqlite3")
+TABLES = ("stops", "routes", "trips", "stop_times")
+
+
+def load_timetable(timetable_path, database_path):
     with (
-        ZipFile("/tmp/sydneytrains-gtfs.zip") as archive,
-        closing(sqlite3.connect("transport.sqlite3")) as connection,
+        ZipFile(timetable_path) as archive,
+        closing(sqlite3.connect(database_path)) as connection,
     ):
         connection.execute("PRAGMA foreign_keys = ON")
         with connection:
@@ -105,9 +113,49 @@ def main():
                 "CREATE INDEX IF NOT EXISTS stop_times_by_stop ON stop_times(stop_id)"
             )
 
-        for table in ("stops", "routes", "trips", "stop_times"):
-            (count,) = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
-            print(f"{table}: {count:,} rows")
+        return {
+            table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in TABLES
+        }
+
+
+def refresh_timetable(timetable_path, database_path):
+    with TemporaryDirectory(dir=database_path.parent) as temporary_directory:
+        candidate = Path(temporary_directory) / database_path.name
+        counts = load_timetable(timetable_path, candidate)
+        for table, count in counts.items():
+            if count == 0:
+                raise ValueError(f"The new {table} table is empty.")
+
+        with closing(sqlite3.connect(candidate)) as connection:
+            violation = connection.execute("PRAGMA foreign_key_check").fetchone()
+            if violation is not None:
+                raise ValueError(f"Foreign key violation in the new {violation[0]} table.")
+
+        for suffix in ("-journal", "-wal", "-shm"):
+            if database_path.with_name(database_path.name + suffix).exists():
+                raise ValueError("SQLite journal files are present. Close database writers and retry.")
+
+        candidate.replace(database_path)
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Load the Sydney Trains timetable into SQLite.")
+    parser.add_argument("--refresh", action="store_true", help="Rebuild and replace the database.")
+    arguments = parser.parse_args()
+
+    if arguments.refresh:
+        try:
+            counts = refresh_timetable(TIMETABLE_PATH, DATABASE_PATH)
+        except (BadZipFile, KeyError, OSError, ValueError, sqlite3.Error) as error:
+            raise SystemExit(f"Timetable refresh failed: {error}") from None
+        print(f"Refreshed {DATABASE_PATH}")
+    else:
+        counts = load_timetable(TIMETABLE_PATH, DATABASE_PATH)
+
+    for table, count in counts.items():
+        print(f"{table}: {count:,} rows")
 
 
 if __name__ == "__main__":
