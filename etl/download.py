@@ -9,7 +9,7 @@ from zipfile import BadZipFile, ZipFile
 
 TIMETABLE_URL = "https://api.transport.nsw.gov.au/v1/gtfs/schedule/sydneytrains"
 TIMETABLE_PATH = Path("/tmp/sydneytrains-gtfs.zip")
-REQUIRED_FILES = {"stops.txt", "routes.txt", "trips.txt", "stop_times.txt"}
+REQUIRED_FILES = {"stops.txt", "routes.txt", "calendar.txt", "trips.txt", "stop_times.txt"}
 
 
 def download_timetable(api_key, destination):

@@ -10,7 +10,7 @@ from zipfile import BadZipFile, ZipFile
 
 TIMETABLE_PATH = Path("/tmp/sydneytrains-gtfs.zip")
 DATABASE_PATH = Path("transport.sqlite3")
-TABLES = ("stops", "routes", "trips", "stop_times")
+TABLES = ("stops", "routes", "calendar", "trips", "stop_times")
 
 
 def load_timetable(timetable_path, database_path):
@@ -38,10 +38,24 @@ def load_timetable(timetable_path, database_path):
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS calendar (
+                    service_id TEXT PRIMARY KEY NOT NULL,
+                    monday INTEGER NOT NULL CHECK (monday IN (0, 1)),
+                    tuesday INTEGER NOT NULL CHECK (tuesday IN (0, 1)),
+                    wednesday INTEGER NOT NULL CHECK (wednesday IN (0, 1)),
+                    thursday INTEGER NOT NULL CHECK (thursday IN (0, 1)),
+                    friday INTEGER NOT NULL CHECK (friday IN (0, 1)),
+                    saturday INTEGER NOT NULL CHECK (saturday IN (0, 1)),
+                    sunday INTEGER NOT NULL CHECK (sunday IN (0, 1)),
+                    start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS trips (
                     trip_id TEXT PRIMARY KEY NOT NULL,
                     route_id TEXT NOT NULL REFERENCES routes(route_id),
-                    service_id TEXT NOT NULL,
+                    service_id TEXT NOT NULL REFERENCES calendar(service_id),
                     trip_headsign TEXT
                 )
             """)
@@ -86,6 +100,14 @@ def load_timetable(timetable_path, database_path):
                     ("route_id", "route_short_name", "route_long_name", "route_type"),
                 ),
                 (
+                    "calendar",
+                    "INSERT INTO calendar VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        "service_id", "monday", "tuesday", "wednesday", "thursday",
+                        "friday", "saturday", "sunday", "start_date", "end_date",
+                    ),
+                ),
+                (
                     "trips",
                     "INSERT INTO trips VALUES (?, ?, ?, ?)",
                     ("trip_id", "route_id", "service_id", "trip_headsign"),
@@ -108,6 +130,17 @@ def load_timetable(timetable_path, database_path):
                             for row in csv.DictReader(source)
                         ),
                     )
+
+            # Also validate databases created before trips had a calendar foreign key.
+            missing_service = connection.execute("""
+                SELECT trips.service_id
+                FROM trips
+                LEFT JOIN calendar ON calendar.service_id = trips.service_id
+                WHERE calendar.service_id IS NULL
+                LIMIT 1
+            """).fetchone()
+            if missing_service is not None:
+                raise ValueError(f"Trip references missing calendar service {missing_service[0]}.")
 
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS stop_times_by_stop ON stop_times(stop_id)"

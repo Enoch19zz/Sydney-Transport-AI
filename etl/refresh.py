@@ -4,15 +4,15 @@ from pathlib import Path
 
 
 def main():
-    project_directory = Path(__file__).resolve().parent
+    project_directory = Path(__file__).resolve().parents[1]
     try:
         subprocess.run(
-            [sys.executable, "download_timetable.py"],
+            [sys.executable, "-m", "etl.download"],
             cwd=project_directory,
             check=True,
         )
         subprocess.run(
-            [sys.executable, "load_timetable.py", "--refresh"],
+            [sys.executable, "-m", "etl.load", "--refresh"],
             cwd=project_directory,
             check=True,
         )

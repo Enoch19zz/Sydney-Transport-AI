@@ -41,7 +41,7 @@ virtual environment active.
 
 ```sh
 export TFNSW_API_KEY
-python refresh_timetable.py
+python -m etl.refresh
 ```
 
 The command downloads the Sydney Trains timetable to
@@ -56,3 +56,20 @@ python -m unittest discover -s tests -v
 ```
 
 The tests run offline and require no API token.
+
+## Explore the timetable
+
+After refreshing the timetable, start the local dashboard from the repository
+root with the virtual environment active.
+
+```sh
+python dashboard.py
+```
+
+Open [the local dashboard](http://127.0.0.1:8000) and select a station and
+service date. The chart updates without reloading the page and shows scheduled
+departure records per service hour.
+Times at or above 24:00 belong to the selected service date and occur after
+midnight. The counts can include records where passenger boarding is
+unavailable. The dashboard reads the local SQLite database and requires no API
+token.

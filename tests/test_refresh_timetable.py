@@ -8,22 +8,22 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import BadZipFile
 
-import refresh_timetable
-from load_timetable import refresh_timetable as rebuild_database
+from etl import refresh
+from etl.load import refresh_timetable as rebuild_database
 
 
 class RefreshTimetableTest(unittest.TestCase):
     def test_failed_download_skips_database_refresh(self):
-        download_command = [sys.executable, "download_timetable.py"]
+        download_command = [sys.executable, "-m", "etl.download"]
         download_error = subprocess.CalledProcessError(1, download_command)
 
-        with patch("refresh_timetable.subprocess.run", side_effect=download_error) as run:
-            exit_code = refresh_timetable.main()
+        with patch("etl.refresh.subprocess.run", side_effect=download_error) as run:
+            exit_code = refresh.main()
 
         self.assertEqual(exit_code, download_error.returncode)
         run.assert_called_once_with(
             download_command,
-            cwd=Path(refresh_timetable.__file__).resolve().parent,
+            cwd=Path(__file__).resolve().parents[1],
             check=True,
         )
 
