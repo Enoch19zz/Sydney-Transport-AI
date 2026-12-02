@@ -7,9 +7,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
+if __package__:
+    from .download import METRO_TIMETABLE_PATH, TIMETABLE_PATH
+else:
+    from download import METRO_TIMETABLE_PATH, TIMETABLE_PATH
 
-TIMETABLE_PATH = Path("/tmp/sydneytrains-gtfs.zip")
 DATABASE_PATH = Path("transport.sqlite3")
+NSW_TIMETABLE_PATH = Path("/tmp/nswtrains-gtfs.zip")
+NSW_DATABASE_PATH = Path("nsw_trains.sqlite3")
+METRO_DATABASE_PATH = Path("metro.sqlite3")
 TABLES = ("stops", "routes", "calendar", "trips", "stop_times")
 
 
@@ -52,6 +58,14 @@ def load_timetable(timetable_path, database_path):
                 )
             """)
             connection.execute("""
+                CREATE TABLE IF NOT EXISTS calendar_dates (
+                    service_id TEXT NOT NULL,
+                    date TEXT NOT NULL,
+                    exception_type INTEGER NOT NULL CHECK (exception_type IN (1, 2)),
+                    PRIMARY KEY (service_id, date)
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS trips (
                     trip_id TEXT PRIMARY KEY NOT NULL,
                     route_id TEXT NOT NULL REFERENCES routes(route_id),
@@ -66,6 +80,9 @@ def load_timetable(timetable_path, database_path):
                     stop_id TEXT NOT NULL REFERENCES stops(stop_id),
                     arrival_time TEXT,
                     departure_time TEXT,
+                    pickup_type INTEGER NOT NULL DEFAULT 0 CHECK (pickup_type IN (0, 1, 2, 3)),
+                    stop_headsign TEXT,
+                    drop_off_type INTEGER NOT NULL DEFAULT 0 CHECK (drop_off_type IN (0, 1, 2, 3)),
                     PRIMARY KEY (trip_id, stop_sequence)
                 )
             """)
@@ -108,16 +125,26 @@ def load_timetable(timetable_path, database_path):
                     ),
                 ),
                 (
+                    "calendar_dates",
+                    "INSERT INTO calendar_dates VALUES (?, ?, ?)",
+                    ("service_id", "date", "exception_type"),
+                ),
+                (
                     "trips",
                     "INSERT INTO trips VALUES (?, ?, ?, ?)",
                     ("trip_id", "route_id", "service_id", "trip_headsign"),
                 ),
                 (
                     "stop_times",
-                    "INSERT INTO stop_times VALUES (?, ?, ?, ?, ?)",
-                    ("trip_id", "stop_sequence", "stop_id", "arrival_time", "departure_time"),
+                    "INSERT INTO stop_times VALUES (?, ?, ?, ?, ?, COALESCE(?, 0), ?, COALESCE(?, 0))",
+                    (
+                        "trip_id", "stop_sequence", "stop_id", "arrival_time", "departure_time",
+                        "pickup_type", "stop_headsign", "drop_off_type",
+                    ),
                 ),
             ):
+                if table == "calendar_dates" and "calendar_dates.txt" not in archive.namelist():
+                    continue
                 if connection.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                     continue
                 with TextIOWrapper(
@@ -126,7 +153,14 @@ def load_timetable(timetable_path, database_path):
                     connection.executemany(
                         insert,
                         (
-                            tuple(row[column] or None for column in columns)
+                            tuple(
+                                (
+                                    row.get(column)
+                                    if column in ("pickup_type", "stop_headsign", "drop_off_type")
+                                    else row[column]
+                                ) or None
+                                for column in columns
+                            )
                             for row in csv.DictReader(source)
                         ),
                     )
@@ -148,7 +182,7 @@ def load_timetable(timetable_path, database_path):
 
         return {
             table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            for table in TABLES
+            for table in (*TABLES, "calendar_dates")
         }
 
 
@@ -156,8 +190,8 @@ def refresh_timetable(timetable_path, database_path):
     with TemporaryDirectory(dir=database_path.parent) as temporary_directory:
         candidate = Path(temporary_directory) / database_path.name
         counts = load_timetable(timetable_path, candidate)
-        for table, count in counts.items():
-            if count == 0:
+        for table in TABLES:
+            if counts[table] == 0:
                 raise ValueError(f"The new {table} table is empty.")
 
         with closing(sqlite3.connect(candidate)) as connection:
@@ -174,18 +208,27 @@ def refresh_timetable(timetable_path, database_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Load the Sydney Trains timetable into SQLite.")
+    parser = argparse.ArgumentParser(description="Load a train timetable into SQLite.")
+    networks = parser.add_mutually_exclusive_group()
+    networks.add_argument("--nsw-trains", action="store_true", help="Load the NSW TrainLink timetable.")
+    networks.add_argument("--metro", action="store_true", help="Load the Sydney Metro timetable.")
     parser.add_argument("--refresh", action="store_true", help="Rebuild and replace the database.")
     arguments = parser.parse_args()
+    if arguments.metro:
+        timetable, database = METRO_TIMETABLE_PATH, METRO_DATABASE_PATH
+    elif arguments.nsw_trains:
+        timetable, database = NSW_TIMETABLE_PATH, NSW_DATABASE_PATH
+    else:
+        timetable, database = TIMETABLE_PATH, DATABASE_PATH
 
     if arguments.refresh:
         try:
-            counts = refresh_timetable(TIMETABLE_PATH, DATABASE_PATH)
+            counts = refresh_timetable(timetable, database)
         except (BadZipFile, KeyError, OSError, ValueError, sqlite3.Error) as error:
             raise SystemExit(f"Timetable refresh failed: {error}") from None
-        print(f"Refreshed {DATABASE_PATH}")
+        print(f"Refreshed {database}")
     else:
-        counts = load_timetable(TIMETABLE_PATH, DATABASE_PATH)
+        counts = load_timetable(timetable, database)
 
     for table, count in counts.items():
         print(f"{table}: {count:,} rows")

@@ -60,6 +60,17 @@ cover/
 *.log
 local_settings.py
 db.sqlite3
+/realtime.json
+/raw/sydneytrains/
+/nsw_realtime.json
+/realtime-refresh.log
+/realtime_history.sqlite3
+/nsw_trains.sqlite3
+/nsw_trains.sqlite3-*
+/metro.sqlite3
+/metro.sqlite3-*
+/metro_realtime.json
+/realtime_history.sqlite3-*
 db.sqlite3-journal
 
 # Flask stuff:

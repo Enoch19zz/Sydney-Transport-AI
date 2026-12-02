@@ -18,7 +18,7 @@ class RefreshTimetableTest(unittest.TestCase):
         download_error = subprocess.CalledProcessError(1, download_command)
 
         with patch("etl.refresh.subprocess.run", side_effect=download_error) as run:
-            exit_code = refresh.main()
+            exit_code = refresh.main([])
 
         self.assertEqual(exit_code, download_error.returncode)
         run.assert_called_once_with(
